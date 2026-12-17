@@ -137,6 +137,31 @@ class CentsTests(unittest.TestCase):
             sources.fetch = orig
         self.assertEqual(sorted(o.price for o in offers), [5.0, 850.0])
 
+    def test_bestbuy_stock(self):
+        """Sold-out list prices must come back as out of stock; an unknown sku or a failed lookup stays None."""
+        from dealbot import sources
+        search = json.dumps({"products": [{"sku": "1", "name": "RTX 5090 A", "salePrice": 2900, "productUrl": "/p/1"},
+                                          {"sku": "2", "name": "RTX 5090 B", "salePrice": 9000, "productUrl": "/p/2"},
+                                          {"sku": "b3", "name": "RTX 5090 bundle", "salePrice": 9500, "productUrl": "/p/b3"}]})
+        avail = json.dumps({"availabilities": [
+            {"sku": "1", "shipping": {"purchasable": False}, "pickup": {"purchasable": False}},
+            {"sku": "2", "shipping": {"purchasable": True}, "pickup": {"purchasable": False}}]})
+
+        def boom(url, **kw):
+            if "availability" in url:
+                raise RuntimeError("HTTP 403")
+            return search
+        orig = sources.fetch
+        try:
+            sources.fetch = lambda url, **kw: "﻿" + avail if "availability" in url else search
+            got = [o.in_stock for o in sources.source_bestbuy({"name": "BB", "query": "rtx 5090"})]
+            sources.fetch = boom
+            failed = [o.in_stock for o in sources.source_bestbuy({"name": "BB", "query": "rtx 5090"})]
+        finally:
+            sources.fetch = orig
+        self.assertEqual(got, [False, True, None])
+        self.assertEqual(failed, [None, None, None])
+
 
 class CollectTests(unittest.TestCase):
     def test_templating_matching_and_stock(self):

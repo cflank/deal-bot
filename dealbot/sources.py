@@ -185,6 +185,25 @@ def source_page(cfg: dict) -> list[Offer]:
     return list(offers.values())
 
 
+def bestbuy_stock(skus: list[str]) -> dict[str, bool]:
+    """sku -> can it be bought right now. The search API has no stock field, so sold-out list prices
+    looked like bargains. A failed lookup returns {} (stock unknown), never drops offers.
+    ponytail: online stock only (no store list is sent), add `locations=` if in-store pickup matters."""
+    out: dict[str, bool] = {}
+    for i in range(0, len(skus), 24):
+        url = ("https://www.bestbuy.ca/ecomm-api/availability/products"
+               "?accept=application%2Fvnd.bestbuy.standardproduct.v1%2Bjson&accept-language=en-CA"
+               "&locations=&postalCode=M5V&skus=" + urllib.parse.quote("|".join(skus[i:i + 24])))
+        try:
+            data = json.loads(fetch(url, accept="application/json").lstrip("\ufeff"))
+        except Exception:
+            continue
+        for a in data.get("availabilities", []):
+            out[str(a.get("sku"))] = bool((a.get("shipping") or {}).get("purchasable")
+                                          or (a.get("pickup") or {}).get("purchasable"))
+    return out
+
+
 def source_bestbuy(cfg: dict) -> list[Offer]:
     q = urllib.parse.quote(cfg["query"])
     url = (
@@ -192,7 +211,7 @@ def source_bestbuy(cfg: dict) -> list[Offer]:
         f"&query={q}&page=1&pageSize=48&sortBy=relevance&sortDir=desc"
     )
     data = json.loads(fetch(url, accept="application/json"))
-    offers = []
+    offers, skus = [], []
     for p in data.get("products", []):
         sale = parse_price(p.get("salePrice"))
         regular = parse_price(p.get("regularPrice"))
@@ -205,6 +224,11 @@ def source_bestbuy(cfg: dict) -> list[Offer]:
                             regular_price=regular if regular and regular > price else None,
                             in_stock=stock_status(p),
                             extra={"seller": seller} if seller else {}))
+        skus.append(str(p.get("sku") or ""))
+    stock = bestbuy_stock([s for s in skus if s])
+    for o, sku in zip(offers, skus):
+        if sku in stock:
+            o.in_stock = stock[sku]
     return offers
 
 
